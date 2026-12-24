@@ -186,7 +186,7 @@ jobs:
           $nuget = & ./_vcpkg/vcpkg.exe fetch nuget | Select-Object -Last 1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $config = "$env:RUNNER_TEMP/chimera-vcpkg-nuget.config"
-          $feed = "https://nuget.pkg.github.com/$($env:GITHUB_REPOSITORY_OWNER.ToLowerInvariant())/index.json"
+          $feed = "https://nuget.pkg.github.com/chimera-nas/index.json"  # TRIAL: read the upstream feed from a fork
           '<configuration><packageSources><clear /></packageSources></configuration>' | Set-Content $config
           & $nuget sources Add -Name Chimera -Source $feed -UserName $env:GITHUB_ACTOR -Password $env:GH_PACKAGES_TOKEN -StorePasswordInClearText -ConfigFile $config -NonInteractive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -353,6 +353,7 @@ jobs:
           path: ${{ runner.temp }}/smb-client-bundle
           retention-days: 1
       - name: Test
+        if: false  # TRIAL: only the bundle is wanted
         shell: pwsh
         env:
           TEST_TIER: ${{ inputs.test_tier }}

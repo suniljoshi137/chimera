@@ -1,0 +1,79 @@
+# TRIAL ONLY, never for upstream: builds the Windows Release daemon from this
+# branch and runs IFSTest against diskfs and cairn, so a change to the SMB server
+# can be checked against that job without waiting for the Extended workflow.
+name: Trial IFSTest
+
+on:
+  push:
+    branches:
+      - trial-ifstest-ea-fix
+
+jobs:
+  windows:
+    name: Windows bundle
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/windows.yml
+    with:
+      test_tier: extended
+      full_matrix: false
+
+  windows-ifstest:
+    name: IFSTest Server 2025 x64
+    permissions:
+      contents: read
+    needs: windows
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: windows-smb-client-bundle-x64
+          path: bundle
+      - name: Fetch IFSTest from Microsoft
+        shell: pwsh
+        run: |
+          $dir = & src/server/smb/tests/windows_client/ifstest/fetch_kit.ps1
+          "IFSTEST_DIR=$dir" >> $env:GITHUB_ENV
+      # Windows' redirector keeps file-information, not-found and directory
+      # caches for a remote server, and answers queries from them -- including
+      # ones that follow its own SET_INFO.  It turns them off for the loopback
+      # connection to Windows' own server, so the NTFS-over-SMB baseline runs
+      # without them; run chimera the same way, so a result reflects what the
+      # server answered rather than what the client remembered.
+      - name: Turn off the redirector's information caches
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\System\CurrentControlSet\Services\LanmanWorkstation\Parameters'
+          foreach ($n in 'FileInfoCacheLifetime', 'FileNotFoundCacheLifetime', 'DirectoryCacheLifetime') {
+            New-ItemProperty -Path $k -Name $n -Value 0 -PropertyType DWord -Force | Out-Null
+          }
+          Restart-Service LanmanWorkstation -Force
+      - name: Run IFSTest against memfs, diskfs and cairn
+        shell: pwsh
+        timeout-minutes: 100
+        run: python src/server/smb/tests/windows_client/ifstest/ifstest_chimera.py bundle/chimera.exe $env:IFSTEST_DIR ifstest-logs 1500 diskfs cairn
+      - name: Check the results against the known failures
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ctest-results | Out-Null
+          python src/server/smb/tests/windows_client/ifstest/ifstest_check.py ifstest-logs src/server/smb/tests/windows_client/ifstest/ifstest_expected.csv --junit ctest-results/results.xml diskfs cairn
+      - name: Upload IFSTest logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ifstest-logs
+          path: ifstest-logs/
+          retention-days: 30
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ctest-junit-windows-ifstest-server2025-x64
+          path: ctest-results/
+          if-no-files-found: warn
+          retention-days: 30
