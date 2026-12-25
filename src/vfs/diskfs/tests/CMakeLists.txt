@@ -68,9 +68,11 @@ target_link_libraries(diskfs_punch_loop_test
     chimera_vfs chimera_vfs_diskfs_objs evpl)
 set_target_properties(diskfs_punch_loop_test PROPERTIES ENABLE_EXPORTS ON)
 add_test(NAME chimera/vfs/diskfs/punch_loop_test COMMAND diskfs_punch_loop_test)
+# Debug (ASan) builds on a slow runner need well over the 100 s the same test
+# takes on a quick one: the ubuntu24 arm64 Debug job runs it in more than 300 s.
 set_tests_properties(chimera/vfs/diskfs/punch_loop_test PROPERTIES
     LABELS "quint;diskfs_mbt"
-    TIMEOUT 300)
+    TIMEOUT 600)
 
 # The quint diskfs stress model + replay harness (generated corpus).
 add_subdirectory(quint)
