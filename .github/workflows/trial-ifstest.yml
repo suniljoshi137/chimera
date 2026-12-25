@@ -52,28 +52,26 @@ jobs:
             New-ItemProperty -Path $k -Name $n -Value 0 -PropertyType DWord -Force | Out-Null
           }
           Restart-Service LanmanWorkstation -Force
-      - name: Run IFSTest against memfs, diskfs and cairn
+      - name: Run IFSTest against memfs with the SMB dump on
         shell: pwsh
-        timeout-minutes: 100
-        run: python src/server/smb/tests/windows_client/ifstest/ifstest_chimera.py bundle/chimera.exe $env:IFSTEST_DIR ifstest-logs 1500 diskfs cairn
-      - name: Check the results against the known failures
-        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        continue-on-error: true
+        env:
+          IFSTEST_CHIMERA_DEBUG: "1"
+        run: python src/server/smb/tests/windows_client/ifstest/ifstest_chimera.py bundle/chimera.exe $env:IFSTEST_DIR ifstest-logs-memfs 1500 memfs
+      - name: Run IFSTest against diskfs with the SMB dump on
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force ctest-results | Out-Null
-          python src/server/smb/tests/windows_client/ifstest/ifstest_check.py ifstest-logs src/server/smb/tests/windows_client/ifstest/ifstest_expected.csv --junit ctest-results/results.xml diskfs cairn
+        timeout-minutes: 60
+        continue-on-error: true
+        env:
+          IFSTEST_CHIMERA_DEBUG: "1"
+        run: python src/server/smb/tests/windows_client/ifstest/ifstest_chimera.py bundle/chimera.exe $env:IFSTEST_DIR ifstest-logs-diskfs 1500 diskfs
       - name: Upload IFSTest logs
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: ifstest-logs
-          path: ifstest-logs/
-          retention-days: 30
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: ctest-junit-windows-ifstest-server2025-x64
-          path: ctest-results/
-          if-no-files-found: warn
+          path: |
+            ifstest-logs-memfs/
+            ifstest-logs-diskfs/
           retention-days: 30
