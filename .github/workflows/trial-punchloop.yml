@@ -1,0 +1,38 @@
+name: Trial punch_loop_test duration
+on:
+  push:
+    branches: [trial-punch-loop]
+  workflow_dispatch:
+
+jobs:
+  measure:
+    name: punch_loop_test ubuntu24 arm64 Debug
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Runner facts
+        run: |
+          nproc; free -m; uname -r; lscpu | head -20
+      - name: Build and time the test inside the CI image
+        run: |
+          docker run --rm --privileged \
+            -e EVPL_IO_URING_ENTRIES=1024 \
+            -e CHIMERA_IO_URING_MAX_INFLIGHT=256 \
+            -v "${{ github.workspace }}:/workspace" \
+            -v /build \
+            -w /build \
+            ghcr.io/chimera-nas/chimera-ubuntu24:5d69cb81111808b2f8a6959acb2310620197809b-arm64 \
+            bash -euxc '
+              cmake -G Ninja -DCMAKE_BUILD_TYPE=Debug -DKVM_TESTING=OFF /workspace
+              ninja diskfs_punch_loop_test chimera_vfs_memkv
+              for i in 1 2 3; do
+                echo "=== run $i alone ==="
+                start=$(date +%s)
+                ctest -C extended -R punch_loop_test --timeout 1800 --output-on-failure || true
+                echo "RUNTIME_ALONE_$i=$(( $(date +%s) - start )) s"
+              done'
