@@ -9,7 +9,8 @@
 name: Trial trunking_identity
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [trial-trunking]
 
 jobs:
   trial:
