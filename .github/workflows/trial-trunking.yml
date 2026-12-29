@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 Chimera-NAS Project Contributors
+#
+# SPDX-License-Identifier: Unlicense
+
+# Fork-only trial, never for upstream: does kvm trunking_identity fail more often
+# after ba82423b than before it?  Builds each commit in the devcontainer image of
+# f82f640e (the sources are mounted, so only the commit differs), then runs the
+# test several times on the ubuntu2404_hwe guest, the cell that failed on 29 Dec.
+name: Trial trunking_identity
+
+on:
+  workflow_dispatch:
+
+jobs:
+  trial:
+    name: trunking_identity at ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before-ba82423b, sha: 4096e705ce078c1f11be0cc23458ada3bcfc806c }
+          - { name: ba82423b,        sha: ba82423bd80600801703a36dc0c55c4da1678ef6 }
+          - { name: main-cf4a794d,   sha: cf4a794de7cc762d937318602a148caa4c35d5f3 }
+    env:
+      DEV_IMAGE: ghcr.io/chimera-nas/chimera-dev:f82f640eb097f26938e6d14a140204867ef72216-amd64
+      RUNS: 12
+    steps:
+      - name: Checkout the commit under test
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.sha }}
+          submodules: recursive
+
+      - name: Fetch oras CLI
+        uses: ./.github/actions/fetch-oras
+        with:
+          arch: amd64
+
+      - name: Build, fetch the guest image and run the test repeatedly
+        run: |
+          docker run --rm --privileged \
+            -e RUNS=${RUNS} \
+            -v "${{ github.workspace }}:/workspace" \
+            -v "${{ github.workspace }}/oras:/usr/local/bin/oras:ro" \
+            -v /build \
+            -w /build \
+            ${DEV_IMAGE} \
+            bash -uxc '
+              git -C /workspace rev-parse HEAD
+              cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DREQUIRE_NETNS_TESTS=ON \
+                    -DKVM_TESTING=ON -DKVM_FETCH_IMAGES=OFF /workspace
+              ninja chimera
+              ninja $(ninja -t targets all | grep -oE "^[^ :]*libchimera_vfs_[a-z0-9_]+\.so" | sort -u)
+              ninja kvm_ubuntu2404_hwe_image
+              T=chimera/kvm/ubuntu2404_hwe/nfs4.1/trunking_identity
+              pass=0; fail=0
+              for i in $(seq 1 ${RUNS}); do
+                if ctest -C extended -R "^${T}$" --timeout 300 --output-on-failure > /tmp/run_$i.log 2>&1; then
+                  pass=$((pass+1)); echo "RUN_$i PASS"
+                else
+                  fail=$((fail+1)); echo "RUN_$i FAIL"; grep -aE "FAIL:|=== case|^v4 |NV SERVER" /tmp/run_$i.log | head -12
+                fi
+              done
+              echo "SUMMARY ${{ matrix.name }}: pass=${pass} fail=${fail} of ${RUNS}"
+              true
+            '
