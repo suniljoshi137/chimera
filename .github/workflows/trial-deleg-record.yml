@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 Chimera-NAS Project Contributors
+#
+# SPDX-License-Identifier: Unlicense
+
+# Fork-only trial, never for upstream: which commit made the unit test
+# deleg_record fail?  Builds only that test at each commit in the devcontainer
+# image of f82f640e (sources are mounted, so only the commit differs).
+name: Trial deleg_record
+
+on:
+  push:
+    branches: [trial-deleg-record]
+
+jobs:
+  trial:
+    name: deleg_record at ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: base-890c55e6,   sha: 890c55e6e32837fdfe7408c51a266776687e39d7 }
+          - { name: c619d424,        sha: c619d4249247de1eecf6bad144499070cac8d894 }
+          - { name: 7818b656,        sha: 7818b656b2fdae55c24751e6a8795d164d446157 }
+          - { name: e0afc9a7,        sha: e0afc9a787ca163eadd954fe7d92a72e22be834c }
+          - { name: a5e0cb16,        sha: a5e0cb16e75d198db7711bd8e0df306c03dc0a20 }
+          - { name: 960f0b2a,        sha: 960f0b2a97c3e00439bd09cfdaac7ec9b0bd347d }
+          - { name: 32988fd0,        sha: 32988fd046ad2a2a96e7823d776f5deab10ac3d1 }
+          - { name: 1cdb0012,        sha: 1cdb00122f27e79c0ce48f7a82e9f3ccd71408c4 }
+          - { name: 7c5f23d2,        sha: 7c5f23d29a89fcdbd07667b2178bd1a9d12201de }
+    env:
+      DEV_IMAGE: ghcr.io/chimera-nas/chimera-dev:f82f640eb097f26938e6d14a140204867ef72216-amd64
+    steps:
+      - name: Checkout the commit under test
+        uses: actions/checkout@v5
+        with:
+          repository: chimera-nas/chimera
+          ref: ${{ matrix.sha }}
+          submodules: recursive
+
+      - name: Build and run the test
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/workspace" \
+            -v /build \
+            -w /build \
+            ${DEV_IMAGE} \
+            bash -uxc '
+              git -C /workspace rev-parse HEAD
+              cmake -G Ninja -DCMAKE_BUILD_TYPE=Debug /workspace
+              ninja test_deleg_record
+              pass=0; fail=0
+              for i in 1 2 3; do
+                if ctest -C extended -R "^chimera/server/nfs/deleg_record$" --timeout 240 --output-on-failure > /tmp/run_$i.log 2>&1; then
+                  pass=$((pass+1)); echo "RUN_$i PASS"
+                else
+                  fail=$((fail+1)); echo "RUN_$i FAIL"; grep -aE "FAIL:" /tmp/run_$i.log | head -5
+                fi
+              done
+              echo "SUMMARY ${{ matrix.name }}: pass=${pass} fail=${fail} of 3"
+              true
+            '
