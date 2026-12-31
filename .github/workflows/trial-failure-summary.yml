@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 Chimera-NAS Project Contributors
+#
+# SPDX-License-Identifier: Unlicense
+
+# Fork-only trial, never for upstream: does the failure-summary job of
+# extended.yml (copied below) read the artifacts the test jobs upload and render
+# them?  Three fake test jobs run a tiny CMake project through the same
+# cap_ctest_output.sh / --output-junit / upload-artifact steps as extended.yml;
+# a fourth stops before any test, so only the API knows it failed.
+name: Trial failure summary
+
+on:
+  push:
+    branches: [trial-failure-summary]
+
+jobs:
+  trial:
+    name: Trial test ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: a, fail: "chimera/vfs/claim_record_test chimera/server/nfs/deleg_record" }
+          - { name: b, fail: "chimera/vfs/claim_record_test libevpl/tls/interop_Tls12" }
+          - { name: c, fail: "chimera/vfs/claim_record_test" }
+          - { name: d, fail: "", stop_early: "yes" }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Stop before any test
+        if: ${{ matrix.stop_early == 'yes' }}
+        run: |
+          echo "build broke before ctest ran"
+          exit 1
+
+      - name: Build and run a tiny test project
+        run: |
+          mkdir -p trial-project ctest-results
+          {
+            echo 'cmake_minimum_required(VERSION 3.20)'
+            echo 'project(trial NONE)'
+            echo 'enable_testing()'
+            for t in chimera/vfs/claim_record_test chimera/server/nfs/deleg_record libevpl/tls/interop_Tls12 chimera/passing/ok_one chimera/passing/ok_two; do
+              if echo " ${{ matrix.fail }} " | grep -q " $t "; then cmd=false; else cmd=true; fi
+              echo "add_test(NAME $t COMMAND $cmd)"
+            done
+            echo 'add_test(NAME chimera/skipped/not_here COMMAND sh -c "exit 77")'
+            echo 'set_tests_properties(chimera/skipped/not_here PROPERTIES SKIP_RETURN_CODE 77)'
+          } > trial-project/CMakeLists.txt
+          cmake -S trial-project -B trial-project/build
+          scripts/cap_ctest_output.sh \
+            ctest --test-dir trial-project/build -C extended --output-on-failure \
+                  --output-junit "$PWD/ctest-results/results.xml"
+
+      - name: Upload ctest results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ctest-trial-${{ matrix.name }}-amd64-Debug
+          path: ctest-results/
+          if-no-files-found: warn
+          retention-days: 3
+
+  failure-summary:
+    name: Failure summary
+    needs: [trial]
+    if: ${{ always() }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Download test-result artifacts
+        uses: actions/download-artifact@v6
+        with:
+          pattern: ctest-*
+          path: results
+
+      - name: Render the summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # Jobs that failed before they ran a test have no JUnit file; the API
+          # still lists them.  Best effort: the report works without the list.
+          gh api --paginate "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name' \
+            > failed-jobs.txt || : > failed-jobs.txt
+          python3 scripts/extended_failure_summary.py results \
+            --known .github/extended_known_failures.txt --repo "$GH_REPO" \
+            --failed-jobs failed-jobs.txt | tee -a "$GITHUB_STEP_SUMMARY"
