@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 Chimera-NAS Project Contributors
+#
+# SPDX-License-Identifier: Unlicense
+
+# Fork-only trial, never for upstream: when did posix lock_posix_semantics_memfs
+# start failing ("the wider unlock released the lock") in Debug builds?
+name: Trial lock_posix_semantics
+
+on:
+  push:
+    branches: [trial-lockposix]
+
+jobs:
+  trial:
+    name: lock_posix_semantics_memfs at ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: cf4a794d, sha: cf4a794de7cc762d937318602a148caa4c35d5f3 }
+          - { name: 890c55e6, sha: 890c55e6e32837fdfe7408c51a266776687e39d7 }
+          - { name: c619d424, sha: c619d4249247de1eecf6bad144499070cac8d894 }
+          - { name: e0afc9a7, sha: e0afc9a787ca163eadd954fe7d92a72e22be834c }
+          - { name: 1cdb0012, sha: 1cdb00122f27e79c0ce48f7a82e9f3ccd71408c4 }
+          - { name: 7c5f23d2, sha: 7c5f23d29a89fcdbd07667b2178bd1a9d12201de }
+          - { name: 02e30425, sha: 02e304252f2db233c7782769705c5787d8d8c234 }
+          - { name: 159172cc, sha: 159172ccc42cdc40509dda731ba987fb69365feb }
+    env:
+      DEV_IMAGE: ghcr.io/chimera-nas/chimera-dev:f82f640eb097f26938e6d14a140204867ef72216-amd64
+    steps:
+      - name: Checkout the commit under test
+        uses: actions/checkout@v5
+        with:
+          repository: chimera-nas/chimera
+          ref: ${{ matrix.sha }}
+          submodules: recursive
+
+      - name: Build and run the test
+        run: |
+          docker run --rm --privileged \
+            -v "${{ github.workspace }}:/workspace" \
+            -v /build \
+            -w /build \
+            ${DEV_IMAGE} \
+            bash -uxc '
+              git -C /workspace rev-parse HEAD
+              cmake -G Ninja -DCMAKE_BUILD_TYPE=Debug -DREQUIRE_NETNS_TESTS=ON /workspace
+              ninja posix_test_lock_posix_semantics
+              ninja $(ninja -t targets all | grep -oE "^[^ :]*libchimera_vfs_[a-z0-9_]+\.so" | sort -u)
+              pass=0; fail=0
+              for i in $(seq 1 6); do
+                if ctest -C extended -R "^chimera/posix/lock_posix_semantics_memfs$" --timeout 120 --no-tests=error --output-on-failure > /tmp/run_$i.log 2>&1; then
+                  pass=$((pass+1)); echo "RUN_$i PASS"
+                else
+                  fail=$((fail+1)); echo "RUN_$i FAIL"; grep -aE "FAIL:|No tests" /tmp/run_$i.log | head -3
+                fi
+              done
+              echo "SUMMARY ${{ matrix.name }}: pass=${pass} fail=${fail} of 6"
+              true
+            '
